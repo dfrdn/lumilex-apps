@@ -98,3 +98,22 @@ export function signCatalog(bytes: Uint8Array, key: KeyObject, kid: string, pinn
   if (!verify(null, Buffer.from(bytes), pub, sig)) return at('the signature does not verify with the listed key');
   return { ok: true, signatureFile: JSON.stringify({ kid, sig: sig.toString('base64') }) };
 }
+
+/** Whether a catalog.json.sig verifies the exact bytes with a key keys.json lists. */
+export function signatureVerifies(bytes: Uint8Array, signatureFile: string, pinned: readonly PinnedKey[]): boolean {
+  let parsed: { kid?: unknown; sig?: unknown };
+  try {
+    parsed = JSON.parse(signatureFile) as { kid?: unknown; sig?: unknown };
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed.kid !== 'string' || typeof parsed.sig !== 'string') return false;
+  const listed = pinned.find((k) => k.kid === parsed.kid);
+  if (!listed) return false;
+  try {
+    const pub = createPublicKey({ key: Buffer.from(listed.ed25519_spki_b64, 'base64'), format: 'der', type: 'spki' });
+    return verify(null, Buffer.from(bytes), pub, Buffer.from(parsed.sig, 'base64'));
+  } catch {
+    return false;
+  }
+}

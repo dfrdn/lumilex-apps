@@ -1,14 +1,24 @@
-# On every merge to main, every week, and by hand: build, check, sign, and
+# On every merge to main, every day, and by hand: build, check, sign, and
 # publish catalog.json and catalog.json.sig to https://apps.lumilex.co/.
-# A catalog expires seven days after it is signed, so the weekly run is what
-# keeps it trusted; an instance stops offering a catalog that has expired.
+# A catalog expires ten days after it is signed (CATALOG_LIFETIME_DAYS), and
+# instances refresh daily, so the daily run is what keeps it trusted, with
+# room for several late or failed runs; an instance stops offering a catalog
+# that has expired.
+#
+# The signing key is a secret of the catalog-signing environment, whose
+# deployment branch policy admits main only. The build and deploy jobs also
+# refuse any other ref, so a run started by hand on another branch never
+# signs that branch's unreviewed listings.
+#
+# GitHub turns off a public repository's scheduled workflows after 60 days
+# with no activity in it; see README.md, "Re-signing".
 name: Publish
 
 on:
   push:
     branches: [main]
   schedule:
-    - cron: '17 3 * * 1' # Mondays, 03:17 UTC
+    - cron: '17 3 * * *' # every day, 03:17 UTC
   workflow_dispatch:
 
 permissions: {}
@@ -53,8 +63,10 @@ jobs:
 
   build:
     needs: test
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: catalog-signing
     permissions:
       contents: read
     steps:
@@ -68,8 +80,10 @@ jobs:
       - run: npm ci --ignore-scripts
 
       # Every check again, then sign. Refuses to sign a catalog that fails
-      # one, or with a kid keys.json does not list.
-      - run: npm run build -- --pages --sign --out dist --previous-url https://apps.lumilex.co/catalog.json
+      # one, or with a kid keys.json does not list. A listing whose pinned
+      # address fails is left out with a note rather than stopping the whole
+      # catalog from being re-signed; the pull request check still fails on it.
+      - run: npm run build -- --pages --sign --drop-failing-listings --out dist --previous-url https://apps.lumilex.co/catalog.json
         env:
           CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
           CATALOG_KID: ${{ secrets.CATALOG_KID }}
@@ -80,6 +94,7 @@ jobs:
 
   deploy:
     needs: build
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -6,11 +6,20 @@
  *       an instance applies, every pinned digest against what its address
  *       serves now, and each publisher's domain proof. Pull requests run this.
  *
- *   npm run build -- [--out dist] [--pages] [--sign] [--keys keys.json] [--previous-url <url>]
+ *   npm run build -- [--out dist] [--pages] [--sign] [--keys keys.json] [--previous-url <url>] [--drop-failing-listings]
  *       The same checks, then writes <out>/catalog.json. --pages adds
- *       index.html, keys.json and CNAME for GitHub Pages. --sign signs it
- *       (below) and writes catalog.json.sig. --previous-url reads the catalog
- *       published now so the new sequence is above its sequence.
+ *       index.html and keys.json, and a CNAME file that is only a record of
+ *       the intended host: a site deployed by GitHub Actions ignores it, and
+ *       the custom domain is set in the repository's Pages settings. --sign
+ *       signs it (below) and writes catalog.json.sig. --previous-url reads the
+ *       catalog published now, and if its signature verifies with a key in
+ *       keys.json, puts the new sequence above its sequence.
+ *       --drop-failing-listings leaves out, with a note, a listing whose
+ *       pinned address fails, instead of failing the build.
+ *
+ *   npm run authors -- --login <github login> <changed file>...
+ *       Notes each publisher a pull request touches whose `github` is not the
+ *       pull request's author, for the maintainer. Never fails.
  *
  *   npm run sign -- <catalog.json> [--keys keys.json]
  *       Signs a built catalog with CATALOG_SIGNING_KEY as CATALOG_KID, after
@@ -24,19 +33,25 @@
  *   npm run keygen -- <kid> [--out <path>]
  *       Makes an Ed25519 signing key. The private key (PKCS#8 PEM, mode 600) is
  *       written to --out, by default ~/.lumilex-catalog/<kid>.pem, and never
- *       inside this repository. Prints the public half to add to keys.json.
+ *       inside this repository or any other git work tree. Prints the public
+ *       half to add to keys.json.
  */
-import { mkdirSync, readFileSync, writeFileSync, copyFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync, copyFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { authorNotes } from '../src/authors.ts';
 import { assemble, liveNetwork, readSources, sha256Hex, type Report } from '../src/build.ts';
-import { safeFetch } from '../src/fetch.ts';
-import { MAX_CATALOG_BYTES, MAX_CONTENT_PACK_BYTES, MAX_MANIFEST_BYTES, type CatalogEntry, type Problem } from '../src/rules.ts';
-import { KID, generateKey, loadSigningKey, readKeysFile, signCatalog } from '../src/sign.ts';
+import { readPreviousSequence } from '../src/previous.ts';
+import { MAX_CONTENT_PACK_BYTES, MAX_MANIFEST_BYTES, type CatalogEntry, type Problem } from '../src/rules.ts';
+import { KID, generateKey, loadSigningKey, readKeysFile, signCatalog, type PinnedKey } from '../src/sign.ts';
 
 export const PAGES_HOST = 'apps.lumilex.co';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+const VALUE_OPTIONS = ['out', 'keys', 'previous-url', 'root', 'login'];
+const SWITCHES = ['pages', 'sign', 'write', 'drop-failing-listings'];
 
 function flags(args: string[]): { positional: string[]; opts: Map<string, string | true> } {
   const positional: string[] = [];
@@ -47,15 +62,27 @@ function flags(args: string[]): { positional: string[]; opts: Map<string, string
       positional.push(a);
       continue;
     }
-    const [name, inline] = a.slice(2).split('=', 2);
-    if (inline !== undefined) opts.set(name, inline);
-    else if (['out', 'keys', 'previous-url', 'root'].includes(name)) {
-      const v = args[++i];
-      if (v === undefined) fail(`--${name} needs a value`);
+    const eq = a.indexOf('=');
+    const name = eq < 0 ? a.slice(2) : a.slice(2, eq);
+    const inline = eq < 0 ? undefined : a.slice(eq + 1);
+    if (VALUE_OPTIONS.includes(name)) {
+      const v = inline ?? args[++i];
+      if (v === undefined || v === '') fail(`--${name} needs a value`);
       opts.set(name, v);
-    } else opts.set(name, true);
+    } else if (SWITCHES.includes(name)) {
+      if (inline !== undefined) fail(`--${name} takes no value`);
+      opts.set(name, true);
+    } else {
+      fail(`unknown option --${name}`);
+    }
   }
   return { positional, opts };
+}
+
+/** Refuse what a command does not take, so a typo is never silently ignored. */
+function accept(cmd: string, positional: string[], count: number, allowed: string[], opts: Map<string, string | true>): void {
+  if (positional.length > count) fail(`${cmd} takes ${count === 0 ? 'no arguments' : `${count} argument${count === 1 ? '' : 's'}`}; got ${positional.join(' ')}`);
+  for (const name of opts.keys()) if (!allowed.includes(name)) fail(`${cmd} does not take --${name}`);
 }
 
 function fail(message: string): never {
@@ -71,26 +98,50 @@ function str(v: string | true | undefined): string | undefined {
   return typeof v === 'string' ? v : undefined;
 }
 
-async function previousSequence(url: string | undefined): Promise<number | undefined> {
-  if (!url) return undefined;
+function readKeys(path: string): PinnedKey[] {
   try {
-    const bytes = await safeFetch(url, { maxBytes: MAX_CATALOG_BYTES });
-    const seq = (JSON.parse(Buffer.from(bytes).toString('utf8')) as { sequence?: unknown }).sequence;
-    if (typeof seq === 'number' && Number.isSafeInteger(seq)) {
-      console.log(`the catalog published now has sequence ${seq}`);
-      return seq;
-    }
-    console.log(`note: ${url} has no sequence; the new one is the current time in seconds`);
+    return readKeysFile(path);
   } catch (e) {
-    console.log(`note: could not read ${url} (${(e as Error).message}); the new sequence is the current time in seconds`);
+    fail((e as Error).message);
   }
-  return undefined;
 }
 
-async function runAssemble(root: string, previousUrl?: string): Promise<Report> {
+async function previousSequence(url: string | undefined, keysPath: string, now: Date): Promise<number | undefined> {
+  if (!url) return undefined;
+  const net = liveNetwork();
+  const r = await readPreviousSequence(url, { pinned: readKeys(keysPath), now, fetchBytes: net.fetchBytes });
+  if (!r.ok) fail(`refusing to build: ${r.message}`);
+  console.log(r.sequence === undefined && !r.message.startsWith('warning:') ? `note: ${r.message}` : r.message);
+  return r.sequence;
+}
+
+async function runAssemble(root: string, opts: { previousUrl?: string; keysPath: string; dropFailingListings?: boolean }): Promise<Report> {
   const { sources, problems } = readSources(root);
   if (problems.length > 0) return { problems, notes: [] };
-  return assemble(sources, { now: new Date(), network: liveNetwork(), previousSequence: await previousSequence(previousUrl) });
+  const now = new Date();
+  const previous = await previousSequence(opts.previousUrl, opts.keysPath, now);
+  return assemble(sources, { now, network: liveNetwork(), previousSequence: previous, dropFailingListings: opts.dropFailingListings });
+}
+
+/** The nearest directory that exists at or above `path`, resolved through symlinks, with the rest appended. */
+function realTarget(path: string): string {
+  let existing = path;
+  while (!existsSync(existing)) {
+    const up = dirname(existing);
+    if (up === existing) break;
+    existing = up;
+  }
+  return join(realpathSync(existing), relative(existing, path));
+}
+
+function insideGitWorkTree(path: string): boolean {
+  let dir = path;
+  while (!existsSync(dir)) dir = dirname(dir);
+  try {
+    return execFileSync('git', ['-C', dir, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'true';
+  } catch {
+    return false;
+  }
 }
 
 function report(r: Report): void {
@@ -114,12 +165,7 @@ function signTo(catalogPath: string, bytes: Uint8Array, keysPath: string): void 
   } catch (e) {
     fail((e as Error).message);
   }
-  let pinned;
-  try {
-    pinned = readKeysFile(keysPath);
-  } catch (e) {
-    fail((e as Error).message);
-  }
+  const pinned = readKeys(keysPath);
   const result = signCatalog(bytes, key, kid, pinned, new Date());
   if (!result.ok) {
     console.error('refusing to sign:');
@@ -136,9 +182,11 @@ const root = resolve(str(opts.get('root')) ?? repoRoot);
 const keysPath = resolve(str(opts.get('keys')) ?? join(root, 'keys.json'));
 
 if (cmd === 'check') {
-  report(await runAssemble(root));
+  accept(cmd, positional, 0, ['root', 'keys'], opts);
+  report(await runAssemble(root, { keysPath }));
 } else if (cmd === 'build') {
-  const r = await runAssemble(root, str(opts.get('previous-url')));
+  accept(cmd, positional, 0, ['root', 'keys', 'out', 'pages', 'sign', 'previous-url', 'drop-failing-listings'], opts);
+  const r = await runAssemble(root, { previousUrl: str(opts.get('previous-url')), keysPath, dropFailingListings: opts.has('drop-failing-listings') });
   report(r);
   const out = resolve(str(opts.get('out')) ?? join(root, 'dist'));
   mkdirSync(out, { recursive: true });
@@ -149,14 +197,16 @@ if (cmd === 'check') {
     copyFileSync(join(root, 'site', 'index.html'), join(out, 'index.html'));
     copyFileSync(keysPath, join(out, 'keys.json'));
     writeFileSync(join(out, 'CNAME'), `${PAGES_HOST}\n`);
-    console.log(`wrote index.html, keys.json and CNAME (${PAGES_HOST}) beside it`);
+    console.log(`wrote index.html, keys.json and CNAME (${PAGES_HOST}, for the record: set the custom domain in the Pages settings) beside it`);
   }
   if (opts.has('sign')) signTo(catalogPath, r.bytes!, keysPath);
 } else if (cmd === 'sign') {
+  accept(cmd, positional, 1, ['root', 'keys'], opts);
   const file = positional[0];
   if (!file) fail('usage: sign <catalog.json> [--keys keys.json]');
   signTo(resolve(file), readFileSync(resolve(file)), keysPath);
 } else if (cmd === 'pin') {
+  accept(cmd, positional, 1, ['root', 'write'], opts);
   const id = positional[0];
   if (!id) fail('usage: pin <app-id> [--write]');
   const path = join(root, 'apps', `${id}.json`);
@@ -190,10 +240,16 @@ if (cmd === 'check') {
   }
   if (failed > 0) process.exit(1);
 } else if (cmd === 'keygen') {
+  accept(cmd, positional, 1, ['out'], opts);
   const kid = positional[0];
   if (!kid || !KID.test(kid)) fail('usage: keygen <kid> [--out <path>]   (kid: letters, digits, dot, dash or underscore, e.g. 2027-1)');
   const target = resolve(str(opts.get('out')) ?? join(homedir(), '.lumilex-catalog', `${kid}.pem`));
-  if (target === repoRoot || target.startsWith(`${repoRoot}${sep}`)) fail(`refusing to write a private key inside this repository (${target})`);
+  const real = realTarget(target);
+  const realRepo = realpathSync(repoRoot);
+  for (const [path, base] of [[target, repoRoot], [real, realRepo]]) {
+    if (path === base || path.startsWith(`${base}${sep}`)) fail(`refusing to write a private key inside this repository (${target})`);
+  }
+  if (insideGitWorkTree(dirname(target))) fail(`refusing to write a private key inside a git work tree (${target}): a key there is one \`git add\` from being published`);
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
   const { privatePem, publicSpkiB64 } = generateKey();
   try {
@@ -204,7 +260,15 @@ if (cmd === 'check') {
   console.log(`wrote the private key to ${target} (mode 600). Keep it off this repository.`);
   console.log('Add this to keys.json, and give it to operators to pin:');
   console.log(JSON.stringify({ kid, ed25519_spki_b64: publicSpkiB64 }, null, 2));
-  console.log(`Then set the repository secrets CATALOG_KID=${kid} and CATALOG_SIGNING_KEY=<the contents of that file>.`);
+  console.log(`Then set the secrets of the catalog-signing environment: CATALOG_KID=${kid} and CATALOG_SIGNING_KEY=<the contents of that file>.`);
+} else if (cmd === 'authors') {
+  accept(cmd, positional, Infinity, ['root', 'login'], opts);
+  const login = str(opts.get('login'));
+  if (!login) fail('usage: authors --login <github login> <changed file>...');
+  const { sources } = readSources(root);
+  // Escaped as GitHub's workflow commands require, so a file name cannot start a command of its own.
+  const escape = (t: string) => t.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  for (const n of authorNotes(login, positional, sources)) console.log(`::warning::${escape(n)}`);
 } else {
-  fail('usage: catalog.ts check | build [--out dir] [--pages] [--sign] [--previous-url url] | sign <catalog.json> | pin <app-id> [--write] | keygen <kid> [--out path]');
+  fail('usage: catalog.ts check | build [--out dir] [--pages] [--sign] [--previous-url url] [--drop-failing-listings] | sign <catalog.json> | pin <app-id> [--write] | keygen <kid> [--out path] | authors --login <login> <file>...');
 }

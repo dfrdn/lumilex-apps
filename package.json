@@ -13,6 +13,7 @@
     "sign": "tsx scripts/catalog.ts sign",
     "pin": "tsx scripts/catalog.ts pin",
     "keygen": "tsx scripts/catalog.ts keygen",
+    "authors": "tsx scripts/catalog.ts authors",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

@@ -5,9 +5,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assemble, serialize } from '../src/build.ts';
+import { assemble, manifestProblems, serialize } from '../src/build.ts';
+import { EVENT_SCOPES, ICON_MAX_PX, ICON_MIN_PX, LOCATION_SCOPE, MAX_ICON_BYTES, NEVER_GRANTABLE, SCOPES, SPECIAL_SUFFIXES, checkOutboundUrl } from '../src/manifest.ts';
+import { MAX_DAYS, manilaDay, packValueProblems } from '../src/pack.ts';
+import { MAX_PACK_SETS, type ConnectedEntry } from '../src/rules.ts';
 import { generateKey, loadSigningKey, signCatalog } from '../src/sign.ts';
-import { NOW, emptySources, fakeNetwork, fixtureSources } from './helpers.ts';
+import { MANIFEST_CASES, MANIFEST_URL, PACK_CASES, fixtureManifest, fixturePack } from './cases.ts';
+import { NOW, emptySources, fakeNetwork, fixtureSources, listing, servedFiles } from './helpers.ts';
 
 /*
  * The proof that an instance accepts what this repository publishes: the
@@ -126,6 +130,96 @@ describe.skipIf(!SRC)('a Lumilex instance accepts the signed catalog (lib/apps/c
       expect(v).toMatchObject({ ok: true });
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+type ManifestCheck = { ok: true } | { ok: false; problems: { pointer: string; detail: string }[] };
+type PackParse = { ok: true } | { ok: false; problems: { message: string }[] };
+
+/*
+ * What an instance checks when it installs a connected app or adds a content
+ * pack, against what this repository's build checks: every manifest and pack
+ * the fixture catalog pins must be accepted by Lumilex's own parsers, and each
+ * broken case in test/cases.ts refused by both. The lists src/manifest.ts
+ * copies are compared with the instance's.
+ */
+describe.skipIf(!SRC)('an instance installs what the catalog lists (connected-manifest.ts, catalog-content.ts)', () => {
+  let parseConnectedManifest: (input: unknown, ctx: { manifestUrl: string }) => ManifestCheck;
+  let parseContentPack: (raw: unknown) => PackParse;
+  let catalog: { apps: ({ kind: 'connected'; versions: { manifest_url: string }[] } | { kind: 'content'; content: { url: string } })[] };
+  const entry = listing(fixtureSources(), 'com.example.acme.hearing-notifier') as ConnectedEntry;
+  const today = manilaDay(new Date());
+
+  beforeAll(async () => {
+    ({ parseConnectedManifest } = await import(/* @vite-ignore */ `${SRC}/lib/apps/connected-manifest.ts`));
+    ({ parseContentPack } = await import(/* @vite-ignore */ `${SRC}/lib/apps/catalog-content.ts`));
+    const r = await assemble(fixtureSources(), { now: NOW, network: fakeNetwork() });
+    expect(r.problems).toEqual([]);
+    catalog = r.catalog! as unknown as typeof catalog;
+  });
+
+  const served = (url: string) => JSON.parse(Buffer.from(servedFiles().get(url)!).toString('utf8'));
+
+  it('accepts every manifest the fixture catalog pins', () => {
+    const urls = catalog.apps.flatMap((a) => (a.kind === 'connected' ? a.versions.map((v) => v.manifest_url) : []));
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) expect(parseConnectedManifest(served(url), { manifestUrl: url }), url).toMatchObject({ ok: true });
+  });
+
+  it('accepts every pack the fixture catalog pins', () => {
+    const urls = catalog.apps.flatMap((a) => (a.kind === 'content' ? [a.content.url] : []));
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) expect(parseContentPack(served(url)), url).toMatchObject({ ok: true });
+  });
+
+  for (const [name, change] of MANIFEST_CASES) {
+    it(`both refuse a manifest with ${name}`, () => {
+      const m = fixtureManifest();
+      change(m);
+      expect(parseConnectedManifest(m, { manifestUrl: MANIFEST_URL }), 'the instance').toMatchObject({ ok: false });
+      expect(manifestProblems(m, entry, '1.2.0', MANIFEST_URL, 'apps/x.json', '').length, 'the build').toBeGreaterThan(0);
+    });
+  }
+
+  for (const [name, change] of PACK_CASES) {
+    it(`both refuse a pack with ${name}`, () => {
+      const p = fixturePack();
+      change(p);
+      expect(parseContentPack(p), 'the instance').toMatchObject({ ok: false });
+      expect(packValueProblems(p, 'apps/x.json', today).length, 'the build').toBeGreaterThan(0);
+    });
+  }
+
+  it('src/manifest.ts copies the instance’s scopes, events, locations and icon limits', async () => {
+    const scopes = await import(/* @vite-ignore */ `${SRC}/lib/apps/scopes.ts`);
+    const events = await import(/* @vite-ignore */ `${SRC}/lib/events/catalog.ts`);
+    const panels = await import(/* @vite-ignore */ `${SRC}/lib/apps/panels.ts`);
+    const manifest = await import(/* @vite-ignore */ `${SRC}/lib/apps/connected-manifest.ts`);
+    expect([...SCOPES]).toEqual([...scopes.SCOPES]);
+    expect([...NEVER_GRANTABLE]).toEqual([...scopes.NEVER_GRANTABLE]);
+    expect(EVENT_SCOPES).toEqual(events.EVENT_TYPES);
+    expect(LOCATION_SCOPE).toEqual(panels.LOCATION_SCOPE);
+    expect([MAX_ICON_BYTES, ICON_MIN_PX, ICON_MAX_PX]).toEqual([manifest.MAX_ICON_BYTES, manifest.ICON_MIN_PX, manifest.ICON_MAX_PX]);
+  });
+
+  it('src/pack.ts copies the instance’s limits', async () => {
+    const check = await import(/* @vite-ignore */ `${SRC}/lib/content/check.ts`);
+    const content = await import(/* @vite-ignore */ `${SRC}/lib/apps/catalog-content.ts`);
+    expect(MAX_DAYS).toBe(check.MAX_DAYS);
+    expect(MAX_PACK_SETS).toBe(content.MAX_PACK_SETS);
+  });
+
+  it('checkOutboundUrl refuses and admits the same hosts as the instance’s', async () => {
+    const outbound = await import(/* @vite-ignore */ `${SRC}/lib/apps/outbound-url.ts`);
+    const urls = [
+      ...SPECIAL_SUFFIXES.map((tld) => `https://app.acme.${tld}/cb`),
+      'https://localhost/cb', 'https://app.acme.com/cb', 'https://acme.com/cb', 'https://app.acme.com:443/cb', 'https://app.acme.com:8443/cb',
+      'https://10.0.0.1/cb', 'http://app.acme.com/cb', 'https://u:p@app.acme.com/cb', 'https://other.com/cb', 'https://app.acme.co/cb',
+    ];
+    for (const url of urls) {
+      const host = url.includes('acme.') ? `acme.${url.split('acme.')[1].split(/[/:]/)[0]}` : 'acme.com';
+      expect(checkOutboundUrl(url, [host]).ok, url).toBe(outbound.checkOutboundUrl(url, [host]).ok);
     }
   });
 });

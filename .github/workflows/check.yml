@@ -47,6 +47,30 @@ jobs:
       # address serves now, and each publisher's domain proof.
       - run: npm run check
 
+  # Whether whoever opened the pull request is the github account each
+  # publisher it touches names. A warning for the maintainer, never a failure:
+  # DCO says the author may submit the change, not that they speak for the
+  # publisher.
+  publisher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          LOGIN: ${{ github.event.pull_request.user.login }}
+        run: |
+          git diff --name-only -z "$BASE...$HEAD" -- publishers apps | xargs -0 npm run --silent authors -- --login "$LOGIN"
+
   # Every commit in the pull request carries a Signed-off-by line (CONTRIBUTING.md).
   dco:
     runs-on: ubuntu-latest

@@ -16,7 +16,7 @@ Add `publishers/<id>.json`, the file named after the id:
 }
 ```
 
-- `id` is kebab-case, at most 40 characters. `security_contact` is an email address or an https address where someone answers security reports. `github` is optional.
+- `id` is kebab-case, at most 40 characters. `security_contact` is an email address or an https address where someone answers security reports. `github` is optional, but name the account that will open your pull requests: a pull request that changes your listings from another account is flagged for the maintainer to confirm with you.
 - `domain` is the domain you claim. **Every app you list must have an id that begins with that domain reversed** (`acme.example` → `example.acme.`), and a connected app's id must be its manifest host reversed and then one name.
 
 ### Proving the domain
@@ -26,7 +26,7 @@ Prove you control the domain one of two ways. Either way the token is `lumilex-p
 - `"proof": "well-known"`: serve `https://<domain>/.well-known/lumilex-publisher.txt` with the token on a line of its own, over https, with no redirect.
 - `"proof": "dns"`: add a TXT record at `_lumilex-publisher.<domain>` whose value is the token.
 
-The proof is checked at every build, including the weekly re-signing. While it fails, you are listed without `verified_domain` and none of your apps shows Verified; nothing else changes. Leave it in place for as long as you are listed.
+The proof is checked at every build, including the daily re-signing. While it fails, you are listed without `verified_domain` and none of your apps shows Verified; nothing else changes. Leave it in place for as long as you are listed.
 
 ## Adding a listing
 
@@ -65,7 +65,8 @@ A content pack:
 
 - `sha256` is the digest of the exact bytes your address serves. `npm run pin -- <id>` prints it; `npm run pin -- <id> --write` writes it into the listing. Change what the address serves only together with a new digest here: an instance refuses a manifest whose digest is not the one the catalog lists, and this repository's checks fail on a mismatch. They never re-pin on their own.
 - Addresses are https on a host name, with no port, and must answer 200 directly: a redirect is refused, so list the final address. A manifest may be at most 64 KB and a pack 512 KB.
-- The manifest at each `manifest_url` must pass Lumilex's manifest schema and carry the listing's `id` and that version's `version`. A pack must be a JSON array of 1–50 rule sets, each naming its sources and at least one person who checked it in `checkedBy`.
+- The manifest at each `manifest_url` must carry the listing's `id` and that version's `version`, and pass every check a Lumilex instance makes when it installs the app: its schema; redirect URIs and panel and action addresses on the manifest's host, on a name on the internet (not `.example`, `.test`, `.local` and the like), written exactly as the address will be used, and none listed twice; webhook hosts on the manifest's host; real scopes, each once; events its scopes cover, with `webhooks:manage` and `webhookHosts`; `serviceRole` set unless the app is `delegate`; at least one disclosure if it reads anything; and a square PNG icon of 64–256 px, at most 48 KB.
+- A pack is served from your `domain` or a host under it (serve a copy there if you use a CDN), and must be a JSON array of 1–50 rule sets that a Lumilex instance would add: each naming its sources and at least one person who checked it in `checkedBy`, on a day not after today; plain text with no HTML tags and no TODO left in; periods of 1 to 3650 days; each deadline id once; a `dependsOn` naming an earlier deadline of the same set; a type for every hearing; and a legal basis for every reglementary deadline.
 - `install_url` is on your app's own host. Lumilex sends a firm's partner there with `?lumilex=<the firm's Lumilex address>`.
 
 Leave out `verified`. A maintainer adds it after a review.
@@ -77,6 +78,8 @@ npm ci
 npm run check
 npm test
 ```
+
+`npm test` checks the catalog with Lumilex's own code, so it needs a checkout of [Lumilex](https://github.com/dfrdn/lumilex) with its dependencies installed (`npm ci --ignore-scripts` in it), at `../lumilex` or wherever `LUMILEX_SRC` names. Without one, those tests are skipped and say so; CI runs them.
 
 ## Review
 
@@ -90,7 +93,7 @@ To withdraw a version, or ask for one to be withdrawn, add an entry to `revoked.
 { "app": "example.acme.hearing-notifier", "versions": ["1.1.0"], "reason": "Sent more than it disclosed.", "on": "2026-12-01" }
 ```
 
-`"versions": ["*"]` revokes every version. Maintainers revoke without the publisher's agreement when a version breaks what it disclosed or what [REVIEW.md](REVIEW.md) requires. Removing a listing does not stop installed copies; a revocation does.
+`"versions": ["*"]` revokes every version. A content pack has no versions, so it is revoked only with `["*"]`; the build refuses anything else for one. Maintainers revoke without the publisher's agreement when a version breaks what it disclosed or what [REVIEW.md](REVIEW.md) requires. Removing a listing does not stop installed copies; a revocation does.
 
 To report a security problem in a listed app, write to the publisher's `security_contact`, and to the maintainers through a private security advisory on this repository, not a public issue.
 

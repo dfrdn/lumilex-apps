@@ -1,22 +1,22 @@
 {
   "manifestVersion": 1,
-  "id": "example.acme.hearing-notifier",
+  "id": "com.example.acme.hearing-notifier",
   "version": "1.2.0",
   "name": "Hearing notifier",
   "publisher": {
     "name": "Acme",
-    "url": "https://acme.example",
-    "email": "support@acme.example"
+    "url": "https://acme.example.com",
+    "email": "support@acme.example.com"
   },
   "description": "Posts one line to your team chat when a hearing is set or moved, or a deliverable is filed. It reads the hearing or deliverable through the Lumilex API to write the line, and keeps nothing.",
-  "homepage": "https://acme.example",
-  "privacyPolicy": "https://acme.example/privacy",
-  "support": "https://acme.example/support",
+  "homepage": "https://acme.example.com",
+  "privacyPolicy": "https://acme.example.com/privacy",
+  "support": "https://acme.example.com/support",
   "icon": {
     "png_base64": "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAoUlEQVR42u3agRGAIAxDUSZxFsdy+ziBx4lg2/BzDuC7Kkq0HedV+mgAAAAAAAAAAACJAZKKAdRLXoDeJBdAo0kB0LcEAzQjYQDNSwBAswMg9OyHDVsCtDIAAABYDNDiMAEAAADwMlcBwIYmAaD8ntihlXDohRyaOYdu1KSdNvk+8DSKYoAfLh4AQ/cxEwCwyyrk8BzgVwMAAAAAAADAH3ADNpt5wZDWJRYAAAAASUVORK5CYII="
   },
   "redirectUris": [
-    "https://acme.example/oauth/callback"
+    "https://acme.example.com/oauth/callback"
   ],
   "jwks": {
     "keys": [
@@ -61,7 +61,7 @@
     }
   ],
   "webhookHosts": [
-    "acme.example"
+    "acme.example.com"
   ],
   "events": [
     "hearing.scheduled",

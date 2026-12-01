@@ -11,7 +11,7 @@ import { MAX_CATALOG_BYTES } from './rules.ts';
  * The token names the publisher id, so one domain's proof cannot be borrowed
  * by another publisher file. The proof is checked at every build: a domain
  * that stops proving it loses `verified_domain` (and with it every Verified
- * mark on its apps) at the next weekly signing.
+ * mark on its apps) at the next daily signing.
  */
 
 export const WELL_KNOWN_PATH = '/.well-known/lumilex-publisher.txt';

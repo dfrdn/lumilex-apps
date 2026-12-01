@@ -5,7 +5,7 @@ import { assemble, readSources, type Sources } from '../src/build.ts';
 import { safeFetch } from '../src/fetch.ts';
 import { NOW, emptySources, fakeFetch, fakeNetwork, fixtureSources, listing, servedFiles } from './helpers.ts';
 
-const NOTIFIER = 'example.acme.hearing-notifier';
+const NOTIFIER = 'com.example.acme.hearing-notifier';
 const PACK = 'example.lawyer.nlrc-2026';
 
 async function build(s: Sources = fixtureSources(), net = fakeNetwork(), extra: { previousSequence?: number } = {}) {
@@ -20,13 +20,14 @@ describe('assemble', () => {
   it('control: builds the fixture catalog with both proofs and both reviews', async () => {
     const r = await build();
     expect(r.problems).toEqual([]);
-    expect(r.notes).toEqual([]);
+    // The fixture revokes a version the listing no longer names: legitimate, and noted.
+    expect(r.notes).toEqual([expect.stringMatching(/^revoked\.json \/0: com\.example\.acme\.hearing-notifier lists none of 1\.1\.0/)]);
     const c = r.catalog!;
     expect(c.format).toBe('lumilex.catalog/1');
     expect(c.issued_at).toBe('2026-12-01T00:00:00Z');
-    expect(c.expires_at).toBe('2026-12-08T00:00:00Z');
+    expect(c.expires_at).toBe('2026-12-11T00:00:00Z');
     expect(c.sequence).toBe(Math.floor(NOW.getTime() / 1000));
-    expect(c.publishers.map((p) => [p.id, p.verified_domain])).toEqual([['acme', 'acme.example'], ['lawyer', 'lawyer.example']]);
+    expect(c.publishers.map((p) => [p.id, p.verified_domain])).toEqual([['acme', 'acme.example.com'], ['lawyer', 'lawyer.example']]);
     expect(c.apps.map((a) => [a.id, !!a.verified])).toEqual([[NOTIFIER, true], [PACK, true]]);
     expect(c.revoked).toHaveLength(1);
   });
@@ -65,7 +66,7 @@ describe('assemble', () => {
 describe('the listing pins its bytes', () => {
   it('fails when an address serves other bytes, and never re-pins', async () => {
     const files = servedFiles();
-    files.set('https://acme.example/lumilex.json', Buffer.from('{"changed":true}'));
+    files.set('https://acme.example.com/lumilex.json', Buffer.from('{"changed":true}'));
     const r = await build(undefined, fakeNetwork({ files }));
     expect(messages(r)).toMatch(/now serves bytes with sha256 [0-9a-f]{64}, not the [0-9a-f]{64} this listing pins/);
     expect(r.catalog).toBeUndefined();
@@ -78,7 +79,7 @@ describe('the listing pins its bytes', () => {
   });
 
   it('refuses a redirect rather than following it', async () => {
-    const answers = new Map([['https://acme.example/lumilex.json', { status: 302, location: 'https://elsewhere.example/m.json' }]]);
+    const answers = new Map([['https://acme.example.com/lumilex.json', { status: 302, location: 'https://elsewhere.example/m.json' }]]);
     expect(messages(await build(undefined, fakeNetwork({ answers })))).toMatch(/redirects to https:\/\/elsewhere\.example\/m\.json; redirects are not followed/);
   });
 
@@ -89,10 +90,10 @@ describe('the listing pins its bytes', () => {
 
   it('fails when the manifest names another id or version', async () => {
     const files = servedFiles();
-    const m = JSON.parse(Buffer.from(files.get('https://acme.example/lumilex.json')!).toString());
+    const m = JSON.parse(Buffer.from(files.get('https://acme.example.com/lumilex.json')!).toString());
     m.version = '9.9.9';
     const bytes = Buffer.from(JSON.stringify(m));
-    files.set('https://acme.example/lumilex.json', bytes);
+    files.set('https://acme.example.com/lumilex.json', bytes);
     const s = fixtureSources();
     const digest = createHash('sha256').update(bytes).digest('hex');
     listing(s, NOTIFIER).versions[0].sha256 = digest;
@@ -135,19 +136,19 @@ describe('safeFetch', () => {
 
 describe('domain proofs', () => {
   it('leaves out verified_domain, and the reviews of its apps, when a well-known proof fails', async () => {
-    const answers = new Map([['https://acme.example/.well-known/lumilex-publisher.txt', { status: 404 }]]);
+    const answers = new Map([['https://acme.example.com/.well-known/lumilex-publisher.txt', { status: 404 }]]);
     const r = await build(undefined, fakeNetwork({ answers }));
     expect(r.problems).toEqual([]);
     const acme = r.catalog!.publishers.find((p) => p.id === 'acme')!;
     expect(acme.verified_domain).toBeUndefined();
     expect(r.catalog!.apps.find((a) => a.id === NOTIFIER)!.verified).toBeUndefined();
     expect(r.catalog!.apps.find((a) => a.id === PACK)!.verified).toBeDefined();
-    expect(r.notes.join('\n')).toMatch(/acme\.example is not proved .* answered 404/);
+    expect(r.notes.join('\n')).toMatch(/acme\.example\.com is not proved .* answered 404/);
   });
 
   it('does not accept another publisher’s token', async () => {
     const files = servedFiles();
-    files.set('https://acme.example/.well-known/lumilex-publisher.txt', Buffer.from('lumilex-publisher=lawyer\n'));
+    files.set('https://acme.example.com/.well-known/lumilex-publisher.txt', Buffer.from('lumilex-publisher=lawyer\n'));
     const r = await build(undefined, fakeNetwork({ files }));
     expect(r.catalog!.publishers.find((p) => p.id === 'acme')!.verified_domain).toBeUndefined();
   });
@@ -177,7 +178,7 @@ describe('the rules an instance applies', () => {
   });
 
   it('a connected app’s id is its manifest host reversed and one name', async () => {
-    expect(await refused((s) => { listing(s, NOTIFIER).versions[0].manifest_url = 'https://cdn.acme.example/lumilex.json'; })).toMatch(/manifest host reversed/);
+    expect(await refused((s) => { listing(s, NOTIFIER).versions[0].manifest_url = 'https://cdn.acme.example.com/lumilex.json'; })).toMatch(/manifest host reversed/);
   });
 
   it('install_url is on the app’s own host', async () => {
@@ -189,8 +190,8 @@ describe('the rules an instance applies', () => {
   });
 
   it('an unknown field is refused, in a listing and in a publisher', async () => {
-    expect(await refused((s) => { listing(s, NOTIFIER).homepage = 'https://acme.example'; })).toMatch(/must NOT have additional properties \(homepage\)/);
-    expect(await refused((s) => { (s.publishers[0].data as Record<string, unknown>).website = 'https://acme.example'; })).toMatch(/additional properties \(website\)/);
+    expect(await refused((s) => { listing(s, NOTIFIER).homepage = 'https://acme.example.com'; })).toMatch(/must NOT have additional properties \(homepage\)/);
+    expect(await refused((s) => { (s.publishers[0].data as Record<string, unknown>).website = 'https://acme.example.com'; })).toMatch(/additional properties \(website\)/);
   });
 
   it('the reserved prefixes are refused', async () => {
@@ -228,7 +229,7 @@ describe('the rules an instance applies', () => {
 
   it('plain text only, and a domain claimed once', async () => {
     expect(await refused((s) => { listing(s, NOTIFIER).summary = 'Posts <b>hearings</b>.'; })).toMatch(/without HTML tags/);
-    expect(await refused((s) => { (s.publishers[1].data as { domain: { name: string } }).domain.name = 'acme.example'; })).toMatch(/already claimed by publisher acme/);
+    expect(await refused((s) => { (s.publishers[1].data as { domain: { name: string } }).domain.name = 'acme.example.com'; })).toMatch(/already claimed by publisher acme/);
   });
 
   it('a revocation is checked too', async () => {

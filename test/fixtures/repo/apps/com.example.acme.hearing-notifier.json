@@ -1,5 +1,5 @@
 {
-  "id": "example.acme.hearing-notifier",
+  "id": "com.example.acme.hearing-notifier",
   "kind": "connected",
   "publisher": "acme",
   "name": "Hearing notifier",
@@ -7,12 +7,12 @@
   "categories": [
     "integrations"
   ],
-  "install_url": "https://acme.example/lumilex/install",
+  "install_url": "https://acme.example.com/lumilex/install",
   "versions": [
     {
       "version": "1.2.0",
-      "manifest_url": "https://acme.example/lumilex.json",
-      "sha256": "a7759b12e65d667ca8caabd6717fb720b54513afe4e510628aa83183218939f9"
+      "manifest_url": "https://acme.example.com/lumilex.json",
+      "sha256": "0d750586323a0d7615064f41d85fe8c36b8f26cd33f532269acbb4d81ee78f36"
     }
   ],
   "verified": {
@@ -20,6 +20,6 @@
     "on": "2026-11-20",
     "expires": "2027-11-20",
     "review": "security-review-v1",
-    "manifest_sha256": "a7759b12e65d667ca8caabd6717fb720b54513afe4e510628aa83183218939f9"
+    "manifest_sha256": "0d750586323a0d7615064f41d85fe8c36b8f26cd33f532269acbb4d81ee78f36"
   }
 }

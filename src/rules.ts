@@ -4,13 +4,17 @@
  * lib/apps/connected-manifest.ts in dfrdn/lumilex): a catalog that breaks one
  * is refused whole by every instance, so the build refuses it first.
  *
- * Two rules here are stricter than the instance's:
+ * Three rules here are stricter than the instance's:
  *
  *   - every publisher claims a domain, and an app's id must begin with that
  *     domain reversed whether or not the proof checked out, so a failed proof
  *     never changes which listings are valid;
+ *   - a content pack is served from that domain or a host under it, as a
+ *     connected app's manifest is, so a pack attributed to a publisher comes
+ *     from the domain the publisher proved;
  *   - a review must cover a digest the listing actually pins, use a checklist
- *     this repository defines, and last at most twelve months.
+ *     this repository defines, be dated no later than the build, and last at
+ *     most twelve months.
  */
 
 export const CATALOG_FORMAT = 'lumilex.catalog/1';
@@ -20,8 +24,14 @@ export const MAX_CONTENT_PACK_BYTES = 512 * 1024;
 export const MAX_PACK_SETS = 50;
 /** An instance refuses a catalog whose expiry is further away than this. */
 export const MAX_CATALOG_LIFETIME_DAYS = 14;
-/** What this repository signs: a week, well inside the ceiling, re-signed weekly. */
-export const CATALOG_LIFETIME_DAYS = 7;
+/**
+ * What this repository signs: ten days, inside the ceiling. Publish re-signs
+ * daily (SIGNING_INTERVAL_DAYS), and instances refresh once a day, so a
+ * catalog outlives several missed or late runs before any instance drops it.
+ */
+export const CATALOG_LIFETIME_DAYS = 10;
+/** How often .github/workflows/publish.yml re-signs on its schedule, in days. */
+export const SIGNING_INTERVAL_DAYS = 1;
 /** The review checklists REVIEW.md defines. */
 export const REVIEW_CHECKLISTS = ['security-review-v1'] as const;
 /** A review lasts at most this many months from the day it was done. */
@@ -33,6 +43,11 @@ const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const TAG = /<\/?[a-z!?][^>]*>?/i;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Order by UTF-16 code unit, the same on every machine (localeCompare depends on the runner's locale). */
+export function byCode(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 export interface Problem {
   /** The file the problem is in, relative to the repository (or "catalog.json"). */
@@ -217,7 +232,11 @@ export function catalogProblems(
   return problems;
 }
 
-/** What this repository adds to a review: a checklist it defines, real dates, at most twelve months, a pinned digest. */
+/**
+ * What this repository adds to a review: a checklist it defines, real dates,
+ * at most twelve months, a pinned digest. (That it is dated no later than the
+ * build is `reviewDateProblem`.)
+ */
 export function reviewProblems(entry: CatalogEntry): string[] {
   const v = entry.verified;
   if (!v) return [];
@@ -237,6 +256,12 @@ export function reviewProblems(entry: CatalogEntry): string[] {
     out.push('verified.content_sha256 is not content.sha256: the review covers a pack this listing no longer pins. Remove the verified block or review the new pack');
   }
   return out;
+}
+
+/** A review dated after `today` would outlast the twelve-month limit by however far ahead it is dated. */
+export function reviewDateProblem(entry: CatalogEntry, today: string): string | null {
+  const on = entry.verified?.on;
+  return on && isDay(on) && on > today ? `a review cannot be dated after the build (${on} is after ${today})` : null;
 }
 
 /** The lifetime an instance accepts: issued not in the future, expiring after now and within 14 days. */

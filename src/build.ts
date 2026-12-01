@@ -4,9 +4,11 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { safeFetch, type FetchImpl } from './fetch.ts';
 import { checkProof, proofLocation, type ProofMethod, type ProofNetwork } from './proof.ts';
+import { connectedManifestProblems, type Manifest } from './manifest.ts';
+import { manilaDay, packValueProblems } from './pack.ts';
 import {
-  CATALOG_FORMAT, CATALOG_LIFETIME_DAYS, MAX_CATALOG_BYTES, MAX_CONTENT_PACK_BYTES, MAX_MANIFEST_BYTES, MAX_PACK_SETS,
-  catalogProblems, isDay, lifetimeProblems, reviewProblems, textProblem,
+  CATALOG_FORMAT, CATALOG_LIFETIME_DAYS, MAX_CATALOG_BYTES, MAX_CONTENT_PACK_BYTES, MAX_MANIFEST_BYTES,
+  byCode, catalogProblems, isDay, lifetimeProblems, reviewDateProblem, reviewProblems, textProblem, urlHost,
   type Catalog, type CatalogEntry, type CatalogPublisher, type ConnectedEntry, type ContentEntry, type Problem, type Review, type Revocation,
 } from './rules.ts';
 import { schemaProblems, validators } from './schemas.ts';
@@ -17,7 +19,9 @@ import { schemaProblems, validators } from './schemas.ts';
  * address a listing pins and compare its sha256, check each publisher's
  * domain proof, and emit catalog.json. Any problem stops the build; nothing
  * is re-pinned here (that is `pin`, whose change a maintainer reviews in a
- * pull request).
+ * pull request). The one exception is `dropFailingListings`, which Publish
+ * sets: a listing whose pinned address fails is left out, with a note, so one
+ * publisher's outage cannot stop the whole catalog from being re-signed.
  */
 
 export interface SourceFile {
@@ -96,8 +100,13 @@ export function readSources(root: string): { sources: Sources; problems: Problem
   return { sources: { publishers, apps, revoked: { file: 'revoked.json', data: revoked ?? [] } }, problems };
 }
 
-/** The structural checks: schemas, file names, and the cross-listing rules, against each publisher's claimed domain. */
-export function checkSources(s: Sources): Problem[] {
+/**
+ * The structural checks: schemas, file names, and the cross-listing rules,
+ * against each publisher's claimed domain. `today` (YYYY-MM-DD, the build's
+ * day in Manila) is what a review's date is held to; without it that check is
+ * skipped.
+ */
+export function checkSources(s: Sources, today?: string): Problem[] {
   const problems: Problem[] = [];
   const publishers = new Map<string, PublisherFile>();
   const domains = new Map<string, string>();
@@ -124,7 +133,19 @@ export function checkSources(s: Sources): Problem[] {
     const entry = data as CatalogEntry;
     if (file !== `apps/${entry.id}.json`) problems.push({ file, pointer: '/id', message: `the file must be named apps/${entry.id}.json` });
     for (const message of reviewProblems(entry)) problems.push({ file, pointer: '/verified', message });
+    const future = today ? reviewDateProblem(entry, today) : null;
+    if (future) problems.push({ file, pointer: '/verified/on', message: future });
     apps.push({ file, entry });
+  }
+
+  // Stricter than an instance: a pack comes from its publisher's own domain.
+  for (const { file, entry } of apps) {
+    if (entry.kind !== 'content') continue;
+    const domain = publishers.get(entry.publisher)?.domain.name;
+    const host = urlHost(entry.content.url);
+    if (domain && host && host !== domain && !host.endsWith(`.${domain}`)) {
+      problems.push({ file, pointer: '/content/url', message: `a pack is served from its publisher's domain, ${domain}, or a host under it, not ${host}: serve a copy there` });
+    }
   }
 
   const asCatalog = [...publishers.values()].map((p) => ({ id: p.id, name: p.name, claimed: p.domain.name }));
@@ -143,9 +164,36 @@ export function checkSources(s: Sources): Problem[] {
       if (t) problems.push({ file: s.revoked.file, pointer: `/${i}/reason`, message: t });
       if (!isDay(r.on)) problems.push({ file: s.revoked.file, pointer: `/${i}/on`, message: `${r.on} is not a date` });
       if (new Set(r.versions).size !== r.versions.length) problems.push({ file: s.revoked.file, pointer: `/${i}/versions`, message: 'lists a version twice' });
+      const listed = apps.find((a) => a.entry.id === r.app)?.entry;
+      if (listed?.kind === 'content' && (r.versions.length !== 1 || r.versions[0] !== '*')) {
+        problems.push({ file: s.revoked.file, pointer: `/${i}/versions`, message: 'a content pack has no versions; revoke it with ["*"]' });
+      }
     });
   }
   return problems;
+}
+
+/** What a maintainer should see about revoked.json without failing the build: an id nothing lists, versions no listing names. */
+export function revocationNotes(s: Sources): string[] {
+  if (!Array.isArray(s.revoked.data)) return [];
+  const listings = new Map<string, CatalogEntry>();
+  for (const { data } of s.apps) {
+    const e = data as CatalogEntry;
+    if (e && typeof e.id === 'string') listings.set(e.id, e);
+  }
+  const notes: string[] = [];
+  (s.revoked.data as Revocation[]).forEach((r, i) => {
+    const entry = listings.get(r.app);
+    if (!entry) {
+      notes.push(`revoked.json /${i}: ${r.app} is not in apps/. That is right for a delisted app; check the id for a typo otherwise.`);
+    } else if (entry.kind === 'connected') {
+      const named = r.versions.filter((v) => v !== '*');
+      if (named.length > 0 && !named.some((v) => entry.versions.some((x) => x.version === v))) {
+        notes.push(`revoked.json /${i}: ${r.app} lists none of ${named.join(', ')}. That is right for versions dropped from the listing; check them for a typo otherwise.`);
+      }
+    }
+  });
+  return notes;
 }
 
 async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>): Promise<void> {
@@ -163,55 +211,46 @@ function parseJson(bytes: Uint8Array): { ok: true; value: unknown } | { ok: fals
   }
 }
 
-/** What a connected app's manifest must say beyond its schema: the listing's id, and the version it is listed under. */
-function manifestProblems(bytes: Uint8Array, entry: ConnectedEntry, version: string, file: string, pointer: string): Problem[] {
-  const parsed = parseJson(bytes);
-  if (!parsed.ok) return [{ file, pointer, message: 'the manifest is not JSON' }];
-  const found = schemaProblems(validators.manifest, parsed.value, `${file} → manifest`);
+/**
+ * What a connected app's manifest must say beyond its schema: the listing's id
+ * and the version it is listed under, and every rule an instance applies when
+ * it installs the app from that address (src/manifest.ts).
+ */
+export function manifestProblems(value: unknown, entry: ConnectedEntry, version: string, manifestUrl: string, file: string, pointer: string): Problem[] {
+  const found = schemaProblems(validators.manifest, value, `${file} → manifest`);
   if (found.length > 0) return found;
-  const m = parsed.value as { id: string; version: string };
+  const m = value as Manifest;
   const out: Problem[] = [];
   if (m.id !== entry.id) out.push({ file, pointer, message: `the manifest's id is ${m.id}, not ${entry.id}` });
   if (m.version !== version) out.push({ file, pointer, message: `the manifest's version is ${m.version}, not ${version}` });
+  for (const p of connectedManifestProblems(m, manifestUrl)) {
+    out.push({ file: `${file} → manifest`, pointer: p.pointer, message: `${p.detail} (an instance refuses to install it)` });
+  }
   return out;
 }
 
-/** A content pack: a JSON array of rule sets, each valid, each checked against a source by someone it names. */
-function packProblems(bytes: Uint8Array, file: string): Problem[] {
-  const parsed = parseJson(bytes);
-  const at = '/content/url';
-  if (!parsed.ok) return [{ file, pointer: at, message: 'the pack is not JSON' }];
-  if (!Array.isArray(parsed.value)) return [{ file, pointer: at, message: 'the pack must be a JSON array of rule sets' }];
-  const sets = parsed.value;
-  if (sets.length === 0 || sets.length > MAX_PACK_SETS) return [{ file, pointer: at, message: `the pack must hold 1 to ${MAX_PACK_SETS} rule sets` }];
-  const out: Problem[] = [];
-  const ids = new Set<string>();
-  sets.forEach((set, i) => {
-    const where = `${file} → pack/${i}`;
-    const found = schemaProblems(validators.ruleSet, set, where);
-    out.push(...found);
-    if (found.length > 0) return;
-    const r = set as { id: string; checkedBy: unknown[]; sources: unknown[]; carriedOverFrom?: string };
-    if (ids.has(r.id)) out.push({ file: where, pointer: '/id', message: `${r.id} is in the pack twice` });
-    ids.add(r.id);
-    if (r.checkedBy.length === 0) out.push({ file: where, pointer: '/checkedBy', message: 'names nobody who checked it against a source' });
-    if (r.sources.length === 0) out.push({ file: where, pointer: '/sources', message: 'names no source' });
-    if (r.carriedOverFrom !== undefined) out.push({ file: where, pointer: '/carriedOverFrom', message: 'marks a set built into Lumilex, which a pack may not' });
-  });
-  return out;
-}
-
-/** Fetch every pinned address and compare its digest with the listing's. */
-export async function checkPins(entries: { file: string; entry: CatalogEntry }[], net: Network): Promise<Problem[]> {
+/** Fetch every pinned address and compare its digest with the listing's. `today` is the build's day in Manila. */
+export async function checkPins(entries: { file: string; entry: CatalogEntry }[], net: Network, today: string): Promise<Problem[]> {
   const jobs: { file: string; pointer: string; url: string; sha256: string; maxBytes: number; then: (b: Uint8Array) => Problem[] }[] = [];
   for (const { file, entry } of entries) {
     if (entry.kind === 'connected') {
       entry.versions.forEach((v, j) => jobs.push({
         file, pointer: `/versions/${j}/manifest_url`, url: v.manifest_url, sha256: v.sha256, maxBytes: MAX_MANIFEST_BYTES,
-        then: (b) => manifestProblems(b, entry, v.version, file, `/versions/${j}/manifest_url`),
+        then: (b) => {
+          const parsed = parseJson(b);
+          if (!parsed.ok) return [{ file, pointer: `/versions/${j}/manifest_url`, message: 'the manifest is not JSON' }];
+          return manifestProblems(parsed.value, entry, v.version, v.manifest_url, file, `/versions/${j}/manifest_url`);
+        },
       }));
     } else {
-      jobs.push({ file, pointer: '/content/url', url: entry.content.url, sha256: entry.content.sha256, maxBytes: MAX_CONTENT_PACK_BYTES, then: (b) => packProblems(b, file) });
+      jobs.push({
+        file, pointer: '/content/url', url: entry.content.url, sha256: entry.content.sha256, maxBytes: MAX_CONTENT_PACK_BYTES,
+        then: (b) => {
+          const parsed = parseJson(b);
+          if (!parsed.ok) return [{ file, pointer: '/content/url', message: 'the pack is not JSON' }];
+          return packValueProblems(parsed.value, file, today);
+        },
+      });
     }
   }
   const problems: Problem[] = [];
@@ -233,7 +272,7 @@ export async function checkPins(entries: { file: string; entry: CatalogEntry }[]
     }
     problems.push(...job.then(bytes));
   });
-  return problems.sort((a, b) => `${a.file}${a.pointer}`.localeCompare(`${b.file}${b.pointer}`));
+  return problems.sort((a, b) => byCode(`${a.file}${a.pointer}`, `${b.file}${b.pointer}`) || byCode(a.message, b.message));
 }
 
 function emitReview(v: Review, kind: CatalogEntry['kind']): Review {
@@ -283,18 +322,37 @@ export interface AssembleOptions {
   network: Network;
   /** The sequence of the catalog published now; the new one is above it. */
   previousSequence?: number;
+  /**
+   * Leave out, with a note, a listing whose pinned address cannot be fetched,
+   * serves other bytes, or serves something an instance would refuse, rather
+   * than fail the build. Publish sets it; a pull request's check does not.
+   */
+  dropFailingListings?: boolean;
+}
+
+/** The source file a problem is in: a listing's own file, before any " → manifest" or " → pack/0". */
+function listingFileOf(p: Problem): string {
+  return p.file.split(' → ')[0];
 }
 
 export async function assemble(sources: Sources, opts: AssembleOptions): Promise<Report> {
   const notes: string[] = [];
-  const problems = checkSources(sources);
+  const manilaToday = manilaDay(opts.now);
+  const problems = checkSources(sources, manilaToday);
   if (problems.length > 0) return { problems, notes };
+  notes.push(...revocationNotes(sources));
 
-  const publishers = (sources.publishers.map((s) => s.data) as PublisherFile[]).sort((a, b) => a.id.localeCompare(b.id));
-  const apps = sources.apps.map((s) => ({ file: s.file, entry: s.data as CatalogEntry })).sort((a, b) => a.entry.id.localeCompare(b.entry.id));
+  const publishers = (sources.publishers.map((s) => s.data) as PublisherFile[]).sort((a, b) => byCode(a.id, b.id));
+  let apps = sources.apps.map((s) => ({ file: s.file, entry: s.data as CatalogEntry })).sort((a, b) => byCode(a.entry.id, b.entry.id));
 
-  const pinProblems = await checkPins(apps, opts.network);
-  if (pinProblems.length > 0) return { problems: pinProblems, notes };
+  const pinProblems = await checkPins(apps, opts.network, manilaToday);
+  if (pinProblems.length > 0) {
+    if (!opts.dropFailingListings) return { problems: pinProblems, notes };
+    const failing = new Set(pinProblems.map(listingFileOf));
+    for (const p of pinProblems) notes.push(`${p.file}${p.pointer ? ` ${p.pointer}` : ''}: ${p.message}`);
+    for (const a of apps.filter((x) => failing.has(x.file))) notes.push(`${a.entry.id}: left out of this catalog until its pinned address checks out again.`);
+    apps = apps.filter((x) => !failing.has(x.file));
+  }
 
   const proved = new Set<string>();
   await pool(publishers, 4, async (p) => {
@@ -326,7 +384,7 @@ export async function assemble(sources: Sources, opts: AssembleOptions): Promise
 
   const revoked = (sources.revoked.data as Revocation[])
     .map((r) => ({ app: r.app, versions: [...r.versions], reason: r.reason, on: r.on }))
-    .sort((a, b) => a.app.localeCompare(b.app) || a.on.localeCompare(b.on) || a.versions.join(',').localeCompare(b.versions.join(',')));
+    .sort((a, b) => byCode(a.app, b.app) || byCode(a.on, b.on) || byCode(a.versions.join(','), b.versions.join(',')));
 
   const now = opts.now.getTime();
   const seconds = Math.floor(now / 1000);
@@ -342,5 +400,5 @@ export async function assemble(sources: Sources, opts: AssembleOptions): Promise
   const bytes = serialize(catalog);
   const final = checkCatalogBytes(bytes, opts.now);
   if (final.problems.length > 0) return { problems: final.problems, notes };
-  return { problems: [], notes: notes.sort(), catalog, bytes };
+  return { problems: [], notes: notes.sort(byCode), catalog, bytes };
 }
