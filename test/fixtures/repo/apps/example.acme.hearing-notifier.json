@@ -1,0 +1,25 @@
+{
+  "id": "example.acme.hearing-notifier",
+  "kind": "connected",
+  "publisher": "acme",
+  "name": "Hearing notifier",
+  "summary": "Posts a line to your team chat when a hearing is set or moved.",
+  "categories": [
+    "integrations"
+  ],
+  "install_url": "https://acme.example/lumilex/install",
+  "versions": [
+    {
+      "version": "1.2.0",
+      "manifest_url": "https://acme.example/lumilex.json",
+      "sha256": "a7759b12e65d667ca8caabd6717fb720b54513afe4e510628aa83183218939f9"
+    }
+  ],
+  "verified": {
+    "by": "Lumilex",
+    "on": "2026-11-20",
+    "expires": "2027-11-20",
+    "review": "security-review-v1",
+    "manifest_sha256": "a7759b12e65d667ca8caabd6717fb720b54513afe4e510628aa83183218939f9"
+  }
+}

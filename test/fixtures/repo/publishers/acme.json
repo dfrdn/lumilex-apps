@@ -1,0 +1,6 @@
+{
+  "id": "acme",
+  "name": "Acme",
+  "security_contact": "security@acme.example",
+  "domain": { "name": "acme.example", "proof": "well-known" }
+}

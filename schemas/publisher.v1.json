@@ -1,0 +1,34 @@
+{
+  "$comment": "A publisher file in this repository: publishers/<id>.json. Not part of lumilex.catalog/1; the build turns it into the catalog's publisher entry.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "/schemas/publisher.v1.json",
+  "title": "A publisher in the Lumilex catalog repository",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string", "maxLength": 200 },
+    "id": { "type": "string", "maxLength": 40, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "security_contact": {
+      "description": "Where to report a security problem: an email address or an https address.",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^(?:[^@\\s<>]+@[a-z0-9.-]+\\.[a-z]{2,}|https://[^\\s<>\"]+)$"
+    },
+    "github": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,39}$" },
+    "domain": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+        },
+        "proof": { "type": "string", "enum": ["well-known", "dns"] }
+      },
+      "required": ["name", "proof"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["id", "name", "security_contact", "domain"],
+  "additionalProperties": false
+}

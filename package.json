@@ -1,0 +1,27 @@
+{
+  "name": "lumilex-apps",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "check": "tsx scripts/catalog.ts check",
+    "build": "tsx scripts/catalog.ts build",
+    "sign": "tsx scripts/catalog.ts sign",
+    "pin": "tsx scripts/catalog.ts pin",
+    "keygen": "tsx scripts/catalog.ts keygen",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.25",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12"
+  }
+}

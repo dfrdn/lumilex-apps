@@ -1,0 +1,207 @@
+{
+  "$comment": "Copied from dfrdn/lumilex, public/schemas/rule-set.v1.json. Do not edit here: copy it again when Lumilex changes it (test/schemas.test.ts compares the two when a Lumilex checkout is present).",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "format": {
+      "type": "string",
+      "const": "lumilex.rule-set/1"
+    },
+    "id": {
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^[a-z0-9_]+$"
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 20,
+      "pattern": "^[0-9]+(\\.[0-9]+)*$"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "triggerEventLabel": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "applicableMatterTypes": {
+      "minItems": 1,
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 60
+      }
+    },
+    "sources": {
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "instrument": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 500,
+            "pattern": "^https:\\/\\/[^\\s<>\"]+$"
+          }
+        },
+        "required": [
+          "instrument",
+          "title"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "contributors": {
+      "maxItems": 50,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "github": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9-]{1,39}$"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "checkedBy": {
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "on": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "against": {
+            "type": "string",
+            "enum": [
+              "signed copy",
+              "official edition"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "on",
+          "against"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "carriedOverFrom": {
+      "type": "string",
+      "const": "RULE_SETS constants"
+    },
+    "deadlines": {
+      "minItems": 1,
+      "maxItems": 50,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[a-z0-9_]+$"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "legalBasis": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "daysFromTrigger": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "calendarType": {
+            "type": "string",
+            "enum": [
+              "calendar",
+              "business"
+            ]
+          },
+          "dependsOn": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[a-z0-9_]+$"
+          },
+          "entityType": {
+            "type": "string",
+            "enum": [
+              "deliverable",
+              "hearing"
+            ]
+          },
+          "hearingType": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "isReglementary": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "legalBasis",
+          "daysFromTrigger",
+          "calendarType",
+          "entityType",
+          "isReglementary"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "format",
+    "id",
+    "version",
+    "name",
+    "triggerEventLabel",
+    "applicableMatterTypes",
+    "sources",
+    "contributors",
+    "checkedBy",
+    "deadlines"
+  ],
+  "additionalProperties": false,
+  "$id": "/schemas/rule-set.v1.json",
+  "title": "Lumilex rule-set file, version 1"
+}

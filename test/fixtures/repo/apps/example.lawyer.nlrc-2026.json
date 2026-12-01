@@ -1,0 +1,22 @@
+{
+  "id": "example.lawyer.nlrc-2026",
+  "kind": "content",
+  "publisher": "lawyer",
+  "name": "NLRC deadlines (fixture)",
+  "summary": "Appeal periods under a fixture rule book.",
+  "categories": [
+    "deadlines"
+  ],
+  "content": {
+    "format": "lumilex.rule-set/1",
+    "url": "https://lawyer.example/nlrc-2026.json",
+    "sha256": "9a4508967fce624b894e5b3132f197b4bb6583ac698e25c94c9179bce330a128"
+  },
+  "verified": {
+    "by": "Lumilex",
+    "on": "2026-11-20",
+    "expires": "2027-11-20",
+    "review": "security-review-v1",
+    "content_sha256": "9a4508967fce624b894e5b3132f197b4bb6583ac698e25c94c9179bce330a128"
+  }
+}

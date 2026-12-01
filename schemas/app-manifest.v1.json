@@ -1,0 +1,408 @@
+{
+  "$comment": "Copied from dfrdn/lumilex, public/schemas/app-manifest.v1.json. Do not edit here: copy it again when Lumilex changes it (test/schemas.test.ts compares the two when a Lumilex checkout is present).",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "manifestVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "maxLength": 120,
+      "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "publisher": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 2000,
+          "pattern": "^https:\\/\\/[^\\s]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200,
+          "format": "email",
+          "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "email"
+      ],
+      "additionalProperties": false
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "homepage": {
+      "type": "string",
+      "maxLength": 2000,
+      "pattern": "^https:\\/\\/[^\\s]+$"
+    },
+    "privacyPolicy": {
+      "type": "string",
+      "maxLength": 2000,
+      "pattern": "^https:\\/\\/[^\\s]+$"
+    },
+    "support": {
+      "type": "string",
+      "maxLength": 2000,
+      "pattern": "^https:\\/\\/[^\\s]+$"
+    },
+    "icon": {
+      "type": "object",
+      "properties": {
+        "png_base64": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65540
+        }
+      },
+      "required": [
+        "png_base64"
+      ],
+      "additionalProperties": false
+    },
+    "redirectUris": {
+      "minItems": 1,
+      "maxItems": 5,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 2000,
+        "pattern": "^https:\\/\\/[^\\s]+$"
+      }
+    },
+    "jwks": {
+      "type": "object",
+      "properties": {
+        "keys": {
+          "minItems": 1,
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kty": {
+                "type": "string",
+                "const": "OKP"
+              },
+              "crv": {
+                "type": "string",
+                "const": "Ed25519"
+              },
+              "x": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$"
+              },
+              "kid": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "use": {
+                "type": "string",
+                "const": "sig"
+              },
+              "alg": {
+                "type": "string",
+                "const": "EdDSA"
+              }
+            },
+            "required": [
+              "kty",
+              "crv",
+              "x",
+              "kid"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "keys"
+      ],
+      "additionalProperties": false
+    },
+    "principal": {
+      "type": "string",
+      "enum": [
+        "service",
+        "delegate",
+        "both"
+      ]
+    },
+    "serviceRole": {
+      "type": "string",
+      "enum": [
+        "lawyer",
+        "finance",
+        "admin"
+      ]
+    },
+    "scopes": {
+      "minItems": 1,
+      "maxItems": 30,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "why": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "scope",
+          "why"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "disclosures": {
+      "maxItems": 10,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "what": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "purpose": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "retention": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "location": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "id",
+          "to",
+          "what",
+          "purpose",
+          "retention",
+          "location"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "webhookHosts": {
+      "maxItems": 5,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 253
+      }
+    },
+    "events": {
+      "maxItems": 30,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 60
+      }
+    },
+    "panels": {
+      "maxItems": 10,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "location": {
+            "type": "string",
+            "enum": [
+              "matter",
+              "client",
+              "deliverable",
+              "subject:corporation",
+              "subject:trademark",
+              "subject:case"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2000,
+            "pattern": "^https:\\/\\/[^\\s]+$"
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 120,
+            "maximum": 1200
+          }
+        },
+        "required": [
+          "id",
+          "location",
+          "title",
+          "url",
+          "height"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "actions": {
+      "maxItems": 10,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "location": {
+            "type": "string",
+            "enum": [
+              "matter",
+              "client",
+              "deliverable",
+              "subject:corporation",
+              "subject:trademark",
+              "subject:case"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2000,
+            "pattern": "^https:\\/\\/[^\\s]+$"
+          }
+        },
+        "required": [
+          "id",
+          "location",
+          "label",
+          "url"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "agents": {
+      "maxItems": 5,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "proposes": {
+            "minItems": 1,
+            "maxItems": 2,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "task",
+                "deadline_chain"
+              ]
+            }
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "description",
+          "proposes"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "manifestVersion",
+    "id",
+    "version",
+    "name",
+    "publisher",
+    "description",
+    "homepage",
+    "privacyPolicy",
+    "support",
+    "icon",
+    "redirectUris",
+    "jwks",
+    "principal",
+    "scopes",
+    "disclosures"
+  ],
+  "additionalProperties": false,
+  "$id": "/schemas/app-manifest.v1.json",
+  "title": "Lumilex app-manifest file, version 1"
+}

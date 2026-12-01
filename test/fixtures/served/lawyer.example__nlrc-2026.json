@@ -1,0 +1,26 @@
+[
+  {
+    "format": "lumilex.rule-set/1",
+    "id": "fixture_nlrc_appeal",
+    "version": "1",
+    "name": "Receipt of a decision (fixture)",
+    "triggerEventLabel": "Date of receipt of the decision",
+    "applicableMatterTypes": ["Labor"],
+    "sources": [
+      { "instrument": "Fixture Rules of Procedure", "title": "A rule book that exists only in this test", "url": "https://lawyer.example/rules" }
+    ],
+    "contributors": [{ "name": "Fixture Contributor" }],
+    "checkedBy": [{ "name": "Fixture Checker", "on": "2026-11-01", "against": "official edition" }],
+    "deadlines": [
+      {
+        "id": "fixture_appeal",
+        "label": "File the appeal",
+        "legalBasis": "Fixture Rules, Rule 1",
+        "daysFromTrigger": 10,
+        "calendarType": "calendar",
+        "entityType": "deliverable",
+        "isReglementary": true
+      }
+    ]
+  }
+]

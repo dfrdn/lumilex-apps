@@ -1,0 +1,2 @@
+# Lumilex catalog domain proof
+lumilex-publisher=acme

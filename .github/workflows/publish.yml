@@ -1,0 +1,93 @@
+# On every merge to main, every week, and by hand: build, check, sign, and
+# publish catalog.json and catalog.json.sig to https://apps.lumilex.co/.
+# A catalog expires seven days after it is signed, so the weekly run is what
+# keeps it trusted; an instance stops offering a catalog that has expired.
+name: Publish
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * 1' # Mondays, 03:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  # The tests run Lumilex's own code, so they run without the signing key.
+  test:
+    if: github.repository == 'dfrdn/lumilex-apps'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dfrdn/lumilex
+          ref: ${{ vars.LUMILEX_REF || 'main' }}
+          path: lumilex
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            lumilex/package-lock.json
+      - run: npm ci
+      - run: npm ci --ignore-scripts
+        working-directory: lumilex
+      - run: npm run typecheck
+      - run: npm test
+        env:
+          LUMILEX_SRC: ${{ github.workspace }}/lumilex
+          REQUIRE_INSTANCE: '1'
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+
+      # Every check again, then sign. Refuses to sign a catalog that fails
+      # one, or with a kid keys.json does not list.
+      - run: npm run build -- --pages --sign --out dist --previous-url https://apps.lumilex.co/catalog.json
+        env:
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+          CATALOG_KID: ${{ secrets.CATALOG_KID }}
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

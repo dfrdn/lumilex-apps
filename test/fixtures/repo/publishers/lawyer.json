@@ -1,0 +1,7 @@
+{
+  "id": "lawyer",
+  "name": "A Lawyer",
+  "security_contact": "https://lawyer.example/security",
+  "github": "fixture-lawyer",
+  "domain": { "name": "lawyer.example", "proof": "dns" }
+}

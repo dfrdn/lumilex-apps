@@ -1,0 +1,70 @@
+# Every pull request: the whole build without signing. No secrets, read-only.
+name: Check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Lumilex itself, to verify the catalog with the instance's own code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dfrdn/lumilex
+          ref: ${{ vars.LUMILEX_REF || 'main' }}
+          path: lumilex
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            lumilex/package-lock.json
+
+      - run: npm ci
+      - run: npm ci --ignore-scripts
+        working-directory: lumilex
+
+      - run: npm run typecheck
+
+      - run: npm test
+        env:
+          LUMILEX_SRC: ${{ github.workspace }}/lumilex
+          REQUIRE_INSTANCE: '1'
+
+      # Schemas, the instance's rules, every pinned digest against what its
+      # address serves now, and each publisher's domain proof.
+      - run: npm run check
+
+  # Every commit in the pull request carries a Signed-off-by line (CONTRIBUTING.md).
+  dco:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          missing=0
+          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            if ! git log -1 --format=%B "$c" | grep -qE '^Signed-off-by: .+ <[^>]+>$'; then
+              echo "::error::commit $c has no Signed-off-by line (git commit -s)"
+              missing=1
+            fi
+          done
+          exit $missing
